@@ -1,4 +1,5 @@
 import { useAnalytics } from '@documenso/lib/client-only/hooks/use-analytics';
+import { DIRECT_LINK_SIGNER_QUERY_PARAM } from '@documenso/lib/constants/direct-templates';
 import { RECIPIENT_ROLES_DESCRIPTION } from '@documenso/lib/constants/recipient-roles';
 import { AppError } from '@documenso/lib/errors/app-error';
 import type { TTemplate } from '@documenso/lib/types/template';
@@ -93,8 +94,11 @@ export const DirectTemplatePageView = ({
         directTemplateExternalId = decodeURIComponent(directTemplateExternalId);
       }
 
+      const directLinkSigner = searchParams?.get(DIRECT_LINK_SIGNER_QUERY_PARAM) || undefined;
+
       const { token } = await createDocumentFromDirectTemplate({
-        nextSigner,
+        nextSigner: directLinkSigner ? undefined : nextSigner,
+        directLinkSigner,
         directTemplateToken,
         directTemplateExternalId,
         directRecipientName: fullName,

@@ -91,6 +91,7 @@ export const ZCreateDocumentFromDirectTemplateRequestSchema = z.object({
       name: z.string().min(1).max(255),
     })
     .optional(),
+  directLinkSigner: z.string().min(1).max(1024).optional(),
 });
 
 export const ZCreateDocumentFromTemplateRequestSchema = z.object({
@@ -220,6 +221,19 @@ export const ZToggleTemplateDirectLinkRequestSchema = z.object({
 });
 
 export const ZToggleTemplateDirectLinkResponseSchema = GenericDirectLinkResponseSchema;
+
+export const ZGetTemplateDirectLinkSignerUrlRequestSchema = z.object({
+  templateId: z.number(),
+  signerEmail: zEmail()
+    .max(254)
+    .optional()
+    .describe('The team member who signs after the direct link recipient. Defaults to the requesting user.'),
+});
+
+export const ZGetTemplateDirectLinkSignerUrlResponseSchema = z.object({
+  url: z.string().url(),
+  signerEmail: z.string(),
+});
 
 export const ZDeleteTemplateMutationSchema = z.object({
   templateId: z.number(),
