@@ -1,19 +1,16 @@
 import signingCelebration from '@documenso/assets/images/signing-celebration.png';
 import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session';
 import { useOptionalSession } from '@documenso/lib/client-only/providers/session';
-import { isSignupEnabledForProvider } from '@documenso/lib/constants/auth';
 import { loadRecipientBrandingByTeamId } from '@documenso/lib/server-only/branding/load-recipient-branding';
 import { getDocumentAndSenderByToken } from '@documenso/lib/server-only/document/get-document-by-token';
 import { isRecipientAuthorized } from '@documenso/lib/server-only/document/is-recipient-authorized';
 import { getFieldsForToken } from '@documenso/lib/server-only/field/get-fields-for-token';
 import { getRecipientByToken } from '@documenso/lib/server-only/recipient/get-recipient-by-token';
 import { getRecipientSignatures } from '@documenso/lib/server-only/recipient/get-recipient-signatures';
-import { getUserByEmail } from '@documenso/lib/server-only/user/get-user-by-email';
 import { isDocumentCompleted } from '@documenso/lib/utils/document';
 import { trpc } from '@documenso/trpc/react';
 import { DocumentShareButton } from '@documenso/ui/components/document/document-share-button';
 import { SigningCard3D } from '@documenso/ui/components/signing-card';
-import { cn } from '@documenso/ui/lib/utils';
 import { Badge } from '@documenso/ui/primitives/badge';
 import { Button } from '@documenso/ui/primitives/button';
 import { useLingui } from '@lingui/react';
@@ -24,7 +21,6 @@ import { Link } from 'react-router';
 import { match } from 'ts-pattern';
 
 import { EnvelopeDownloadDialog } from '~/components/dialogs/envelope-download-dialog';
-import { ClaimAccount } from '~/components/general/claim-account';
 import { DocumentSigningAuthPageView } from '~/components/general/document-signing/document-signing-auth-page';
 import { RecipientBranding } from '~/components/general/recipient-branding';
 import { useCspNonce } from '~/utils/nonce';
@@ -76,14 +72,9 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   }
 
   const signatures = await getRecipientSignatures({ recipientId: recipient.id });
-  const isExistingUser = await getUserByEmail({ email: recipient.email })
-    .then((u) => !!u)
-    .catch(() => false);
 
   const recipientName =
     recipient.name || fields.find((field) => field.type === FieldType.NAME)?.customText || recipient.email;
-
-  const canSignUp = !isExistingUser && isSignupEnabledForProvider('email');
 
   const canRedirectToFolder = user && document.userId === user.id && document.folderId && document.team?.url;
 
@@ -91,7 +82,6 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
   return {
     isDocumentAccessValid: true,
-    canSignUp,
     recipientName,
     recipientEmail: recipient.email,
     signatures,
@@ -111,7 +101,6 @@ export default function CompletedSigningPage({ loaderData }: Route.ComponentProp
 
   const {
     isDocumentAccessValid,
-    canSignUp,
     recipientName,
     signatures,
     document,
@@ -151,23 +140,9 @@ export default function CompletedSigningPage({ loaderData }: Route.ComponentProp
   return (
     <>
       <RecipientBranding branding={branding} cspNonce={cspNonce} />
-      <div
-        className={cn(
-          '-mx-4 flex flex-col items-center overflow-hidden px-4 pt-16 md:-mx-8 md:px-8 lg:pt-20 xl:pt-28',
-          { 'pt-0 lg:pt-0 xl:pt-0': canSignUp },
-        )}
-      >
-        <div
-          className={cn('relative mt-6 flex w-full flex-col items-center justify-center', {
-            'mt-0 flex-col divide-y overflow-hidden pt-6 md:pt-16 lg:flex-row lg:divide-x lg:divide-y-0 lg:pt-20 xl:pt-24':
-              canSignUp,
-          })}
-        >
-          <div
-            className={cn('flex flex-col items-center', {
-              'mb-8 p-4 md:mb-0 md:p-12': canSignUp,
-            })}
-          >
+      <div className="-mx-4 flex flex-col items-center overflow-hidden px-4 pt-16 md:-mx-8 md:px-8 lg:pt-20 xl:pt-28">
+        <div className="relative mt-6 flex w-full flex-col items-center justify-center">
+          <div className="flex flex-col items-center">
             <Badge variant="neutral" size="default" className="mb-6 rounded-xl border bg-transparent">
               <span className="block max-w-[10rem] truncate font-medium hover:underline md:max-w-[20rem]">
                 {document.title}
@@ -278,22 +253,6 @@ export default function CompletedSigningPage({ loaderData }: Route.ComponentProp
                 </Button>
               )}
             </div>
-          </div>
-
-          <div className="flex flex-col items-center">
-            {canSignUp && (
-              <div className="flex max-w-xl flex-col items-center justify-center p-4 md:p-12">
-                <h2 className="mt-8 text-center font-semibold text-xl md:mt-0">
-                  <Trans>Need to sign documents?</Trans>
-                </h2>
-
-                <p className="mt-4 max-w-[55ch] text-center text-muted-foreground/60 leading-normal">
-                  <Trans>Create your account and start using state-of-the-art document signing.</Trans>
-                </p>
-
-                <ClaimAccount defaultName={recipientName} defaultEmail={recipient.email} />
-              </div>
-            )}
           </div>
         </div>
       </div>
