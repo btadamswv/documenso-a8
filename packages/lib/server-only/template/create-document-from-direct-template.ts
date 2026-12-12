@@ -79,6 +79,7 @@ import { resolveSignatureLevel } from '../signature-level/resolve-signature-leve
 import { getTeamSettings } from '../team/get-team-settings';
 import { assertUserNotDisabled } from '../user/assert-user-not-disabled';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
+import { findDirectLinkSignerTeamMember, verifyDirectLinkSigner } from './direct-link-signer';
 
 export type CreateDocumentFromDirectTemplateOptions = {
   directRecipientName?: string;
@@ -97,6 +98,10 @@ export type CreateDocumentFromDirectTemplateOptions = {
     email: string;
     name: string;
   };
+  /**
+   * The signed `signer` query param of the direct link, naming the team member who signs next.
+   */
+  directLinkSigner?: string;
 };
 
 type CreatedDirectRecipientField = {
@@ -120,7 +125,8 @@ export const createDocumentFromDirectTemplate = async ({
   directTemplateExternalId,
   signedFieldValues,
   templateUpdatedAt,
-  nextSigner,
+  nextSigner: visitorNextSigner,
+  directLinkSigner,
   requestMetadata,
   user,
 }: CreateDocumentFromDirectTemplateOptions): Promise<TCreateDocumentFromDirectTemplateResponse> => {
@@ -192,8 +198,30 @@ export const createDocumentFromDirectTemplate = async ({
   // document has been created.
   assertUserNotDisabled(directTemplateEnvelope.user);
 
+  if (directLinkSigner && visitorNextSigner) {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'The next signer is already set by the link',
+    });
+  }
+
+  const linkNextSigner = directLinkSigner
+    ? await resolveDirectLinkSigner({
+        directLinkToken: directTemplateToken,
+        signer: directLinkSigner,
+        teamId: directTemplateEnvelope.teamId,
+        signingOrder: directTemplateEnvelope.documentMeta?.signingOrder,
+      })
+    : undefined;
+
+  const nextSigner = linkNextSigner ?? visitorNextSigner;
+
+  // A signed link is issued by the team itself, so it may set the next signer without the template
+  // letting visitors dictate one.
+  const canSetNextSigner =
+    linkNextSigner !== undefined || Boolean(directTemplateEnvelope.documentMeta?.allowDictateNextSigner);
+
   if (
-    nextSigner &&
+    visitorNextSigner &&
     (!directTemplateEnvelope.documentMeta?.allowDictateNextSigner ||
       directTemplateEnvelope.documentMeta?.signingOrder !== DocumentSigningOrder.SEQUENTIAL)
   ) {
@@ -565,6 +593,7 @@ export const createDocumentFromDirectTemplate = async ({
     directTemplateRecipient,
     directRecipientEmail,
     nextSigner,
+    canSetNextSigner,
     resolveSigningOrder,
   });
 
@@ -977,7 +1006,7 @@ export const createDocumentFromDirectTemplate = async ({
 
       const nextRecipient = getDictatableNextRecipient(pendingRecipients, createdDirectRecipient);
 
-      if (nextRecipient && documentMeta.allowDictateNextSigner) {
+      if (nextRecipient && canSetNextSigner) {
         auditLogsToCreate.push(
           createDocumentAuditLogData({
             type: DOCUMENT_AUDIT_LOG_TYPE.RECIPIENT_UPDATED,
@@ -1118,6 +1147,7 @@ type BuildEnvelopeForRulesOptions = {
   directTemplateRecipient: Pick<Recipient, 'id' | 'role'>;
   directRecipientEmail: string;
   nextSigner?: Pick<Recipient, 'email'>;
+  canSetNextSigner: boolean;
   resolveSigningOrder: (templateRecipientId: number) => number | null;
 };
 
@@ -1134,6 +1164,7 @@ const buildEnvelopeForRules = ({
   directTemplateRecipient,
   directRecipientEmail,
   nextSigner,
+  canSetNextSigner,
   resolveSigningOrder,
 }: BuildEnvelopeForRulesOptions) => {
   const otherRecipients = nonDirectTemplateRecipients.map((recipient) => ({
@@ -1152,8 +1183,8 @@ const buildEnvelopeForRules = ({
     sendStatus: SendStatus.SENT,
   };
 
-  // If the visitor dictates the next signer, that recipient ends up with the email they entered.
-  if (nextSigner && derivedDocumentMeta.allowDictateNextSigner) {
+  // If the next signer is dictated, that recipient ends up with the dictated email.
+  if (nextSigner && canSetNextSigner) {
     const dictatedRecipient = getDictatableNextRecipient(otherRecipients, directRecipient);
 
     if (dictatedRecipient) {
@@ -1170,6 +1201,44 @@ const buildEnvelopeForRules = ({
     recipients: [...otherRecipients, directRecipient],
     team: directTemplateEnvelope.team,
   };
+};
+
+type ResolveDirectLinkSignerOptions = {
+  directLinkToken: string;
+  signer: string;
+  teamId: number;
+  signingOrder?: DocumentSigningOrder;
+};
+
+const resolveDirectLinkSigner = async ({
+  directLinkToken,
+  signer,
+  teamId,
+  signingOrder,
+}: ResolveDirectLinkSignerOptions) => {
+  const email = verifyDirectLinkSigner({ directLinkToken, signer });
+
+  if (!email) {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'This signing link is invalid',
+    });
+  }
+
+  if (signingOrder !== DocumentSigningOrder.SEQUENTIAL) {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, {
+      message: 'Sequential signing must be enabled to route a direct link to a signer',
+    });
+  }
+
+  const member = await findDirectLinkSignerTeamMember({ teamId, email });
+
+  if (!member) {
+    throw new AppError(AppErrorCode.UNAUTHORIZED, {
+      message: 'This signing link is no longer valid',
+    });
+  }
+
+  return member;
 };
 
 /**

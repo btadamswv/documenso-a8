@@ -1,4 +1,5 @@
 import { getServerLimits } from '@documenso/ee/server-only/limits/server';
+import { NEXT_PUBLIC_WEBAPP_URL } from '@documenso/lib/constants/app';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { jobs } from '@documenso/lib/jobs/client';
 import { captureServerEvent } from '@documenso/lib/server-only/analytics/capture-server-event';
@@ -17,6 +18,11 @@ import { createDocumentFromTemplate } from '@documenso/lib/server-only/template/
 import { createTemplateDirectLink } from '@documenso/lib/server-only/template/create-template-direct-link';
 import { deleteTemplate } from '@documenso/lib/server-only/template/delete-template';
 import { deleteTemplateDirectLink } from '@documenso/lib/server-only/template/delete-template-direct-link';
+import {
+  DIRECT_LINK_SIGNER_QUERY_PARAM,
+  findDirectLinkSignerTeamMember,
+  signDirectLinkSigner,
+} from '@documenso/lib/server-only/template/direct-link-signer';
 import { findOrganisationTemplates } from '@documenso/lib/server-only/template/find-organisation-templates';
 import { findTemplates } from '@documenso/lib/server-only/template/find-templates';
 import { getOrganisationTemplateById } from '@documenso/lib/server-only/template/get-organisation-template-by-id';
@@ -30,7 +36,7 @@ import { mapSecondaryIdToTemplateId } from '@documenso/lib/utils/envelope';
 import { mapEnvelopeToTemplateLite, mapEnvelopeToTemplateMany } from '@documenso/lib/utils/templates';
 import { prisma } from '@documenso/prisma';
 import type { Envelope } from '@prisma/client';
-import { DocumentDataType, EnvelopeType } from '@prisma/client';
+import { DocumentDataType, DocumentSigningOrder, EnvelopeType } from '@prisma/client';
 
 import { ZGenericSuccessResponse, ZSuccessResponseSchema } from '../schema';
 import { authenticatedProcedure, maybeAuthenticatedProcedure, router } from '../trpc';
@@ -58,6 +64,8 @@ import {
   ZGetOrganisationTemplateByIdResponseSchema,
   ZGetTemplateByIdRequestSchema,
   ZGetTemplateByIdResponseSchema,
+  ZGetTemplateDirectLinkSignerUrlRequestSchema,
+  ZGetTemplateDirectLinkSignerUrlResponseSchema,
   ZToggleTemplateDirectLinkRequestSchema,
   ZToggleTemplateDirectLinkResponseSchema,
   ZUpdateTemplateRequestSchema,
@@ -633,6 +641,7 @@ export const templateRouter = router({
         signedFieldValues,
         templateUpdatedAt,
         nextSigner,
+        directLinkSigner,
       } = input;
 
       ctx.logger.info({
@@ -656,6 +665,7 @@ export const templateRouter = router({
             }
           : undefined,
         nextSigner,
+        directLinkSigner,
         requestMetadata: ctx.metadata,
       });
     }),
@@ -801,6 +811,80 @@ export const templateRouter = router({
       });
 
       return await toggleTemplateDirectLink({ userId, teamId, templateId, enabled });
+    }),
+
+  /**
+   * @public
+   */
+  getTemplateDirectLinkSignerUrl: authenticatedProcedure
+    .meta({
+      openapi: {
+        method: 'POST',
+        path: '/template/direct/signer-link',
+        summary: 'Get direct link for a signer',
+        description:
+          'Get a direct link that routes each document it creates to the given team member as the next signer. The template must use sequential signing.',
+        tags: ['Template'],
+      },
+    })
+    .input(ZGetTemplateDirectLinkSignerUrlRequestSchema)
+    .output(ZGetTemplateDirectLinkSignerUrlResponseSchema)
+    .mutation(async ({ input, ctx }) => {
+      const { teamId } = ctx;
+      const { templateId } = input;
+
+      ctx.logger.info({
+        input: {
+          templateId,
+        },
+      });
+
+      const template = await getTemplateById({
+        id: {
+          type: 'templateId',
+          id: templateId,
+        },
+        teamId,
+        userId: ctx.user.id,
+      });
+
+      if (!template.directLink?.enabled) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, {
+          message: 'This template does not have an enabled direct link',
+        });
+      }
+
+      if (template.templateMeta?.signingOrder !== DocumentSigningOrder.SEQUENTIAL) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, {
+          message: 'Sequential signing must be enabled to route a direct link to a signer',
+        });
+      }
+
+      const member = await findDirectLinkSignerTeamMember({
+        teamId: template.teamId,
+        email: input.signerEmail ?? ctx.user.email,
+      });
+
+      if (!member) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, {
+          message: 'The signer must be a member of the team that owns this template',
+        });
+      }
+
+      const url = new URL(`/d/${template.directLink.token}`, NEXT_PUBLIC_WEBAPP_URL());
+
+      url.searchParams.set(
+        DIRECT_LINK_SIGNER_QUERY_PARAM,
+        signDirectLinkSigner({
+          directLinkToken: template.directLink.token,
+          email: member.email,
+        }),
+      );
+
+      return {
+        url: url.toString(),
+        signerEmail: member.email,
+      };
     }),
 
   /**

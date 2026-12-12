@@ -3,6 +3,7 @@ import type { EmbedPopupAuthCscOptions } from '@documenso/lib/client-only/hooks/
 import { openPopupWindow, useEmbedPopupAuth } from '@documenso/lib/client-only/hooks/use-embed-popup-auth';
 import { useIsFramed } from '@documenso/lib/client-only/hooks/use-is-framed';
 import { useCurrentEnvelopeRender } from '@documenso/lib/client-only/providers/envelope-render-provider';
+import { DIRECT_LINK_SIGNER_QUERY_PARAM } from '@documenso/lib/constants/direct-templates';
 import { isBase64Image } from '@documenso/lib/constants/signatures';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import type { TRecipientAccessAuth } from '@documenso/lib/types/document-auth';
@@ -33,6 +34,8 @@ export const EnvelopeSignerCompleteDialog = () => {
   const { revalidate } = useRevalidator();
 
   const [searchParams] = useSearchParams();
+
+  const directLinkSigner = searchParams?.get(DIRECT_LINK_SIGNER_QUERY_PARAM) || undefined;
 
   const {
     isDirectTemplate,
@@ -271,6 +274,7 @@ export const EnvelopeSignerCompleteDialog = () => {
       }
 
       const { token } = await createDocumentFromDirectTemplate({
+        directLinkSigner,
         directTemplateToken: recipient.directToken, // The direct template token is inserted into the recipient token for ease of use.
         directTemplateExternalId,
         directRecipientName: recipientDetails?.name || fullName,
@@ -292,7 +296,7 @@ export const EnvelopeSignerCompleteDialog = () => {
             isBase64,
           };
         }),
-        nextSigner,
+        nextSigner: directLinkSigner ? undefined : nextSigner,
       });
 
       const redirectUrl = envelope.documentMeta.redirectUrl;
@@ -364,7 +368,9 @@ export const EnvelopeSignerCompleteDialog = () => {
       isComplete={pendingRecipientSigningItems.length === 0}
       fieldsValidated={handleOnNextFieldClick}
       recipient={recipient}
-      allowDictateNextSigner={Boolean(nextRecipient && envelope.documentMeta.allowDictateNextSigner)}
+      allowDictateNextSigner={Boolean(
+        nextRecipient && envelope.documentMeta.allowDictateNextSigner && !directLinkSigner,
+      )}
       disableNameInput={!isDirectTemplate && recipient.name !== ''}
       defaultNextSigner={nextRecipient ? { name: nextRecipient.name, email: nextRecipient.email } : undefined}
       buttonSize="sm"
